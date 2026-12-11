@@ -15,7 +15,36 @@ export default function ConnexionCompte({ chemin, titre, sousTitre, badge, onCon
   const [mdp, setMdp] = useState("");
   const [voir, setVoir] = useState(false);
   const [envoi, setEnvoi] = useState(false);
-  const [err, setErr] = useState({}); // { email, mdp, general }
+  const [err, setErr] = useState({}); // { email, mdp, general, code }
+  const [ticket, setTicket] = useState(null); // étape 2 (administrateur avec double authentification)
+  const [code, setCode] = useState("");
+  const [secours, setSecours] = useState(false); // saisie d'un code de secours à la place du code de l'application
+
+  const validerCode = async (e) => {
+    e.preventDefault();
+    if (envoi) return;
+    const saisi = code.trim();
+    if (!saisi) { setErr({ code: secours ? "Saisissez un code de secours." : "Saisissez le code à 6 chiffres." }); return; }
+    setEnvoi(true);
+    try {
+      const res = await fetch(`${API}/api/admin/connexion-2fa`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(secours ? { ticket, code_secours: saisi } : { ticket, code: saisi }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error || !data.token) {
+        if (res.status === 401) { setTicket(null); setCode(""); setSecours(false); setMdp(""); setErr({ general: data.error || "Étape expirée. Reconnectez-vous." }); }
+        else setErr({ code: data.error || (res.status === 429 ? "Trop de tentatives. Réessayez dans quelques minutes." : "Code incorrect.") });
+        setEnvoi(false);
+        return;
+      }
+      onConnecte(data);
+    } catch {
+      setErr({ code: "Connexion impossible. Vérifiez votre réseau et réessayez." });
+      setEnvoi(false);
+    }
+  };
 
   const valider = async (e) => {
     e.preventDefault();
@@ -35,6 +64,7 @@ export default function ConnexionCompte({ chemin, titre, sousTitre, badge, onCon
         body: JSON.stringify({ email: email.trim().toLowerCase(), mot_de_passe: mdp }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.ok && data.etape === "2fa" && data.ticket) { setTicket(data.ticket); setErr({}); setEnvoi(false); return; }
       if (!res.ok || data.error || !data.token) {
         setErr({ general: data.error || (res.status === 429 ? "Trop de tentatives. Réessayez dans quelques minutes." : "Connexion impossible. Réessayez.") });
         setEnvoi(false);
@@ -62,6 +92,21 @@ export default function ConnexionCompte({ chemin, titre, sousTitre, badge, onCon
           <p>{sousTitre}</p>
         </div>
 
+        {ticket ? (
+          <form className="lg-cp-carte" onSubmit={validerCode} noValidate>
+            <div className="lg-champ">
+              <label className="lg-champ-label" htmlFor="cc-code">{secours ? "Code de secours" : "Code de l'application d'authentification"}</label>
+              <input id="cc-code" className="lg-input" type="text" inputMode={secours ? "text" : "numeric"} autoComplete="one-time-code" autoFocus
+                placeholder={secours ? "Un de vos codes de secours" : "6 chiffres"} value={code} onChange={(e) => setCode(e.target.value)}
+                aria-invalid={Boolean(err.code)} aria-describedby={err.code ? "cc-code-e" : undefined} />
+              {err.code && <span id="cc-code-e" className="lg-champ-erreur"><Ico nom="alerte" taille={15} /> {err.code}</span>}
+            </div>
+            <button type="submit" className="lg-btn lg-btn-orange lg-pleine" style={{ minHeight: 52 }} disabled={envoi}>{envoi ? "Vérification…" : "Valider"}</button>
+            <button type="button" className="lg-cp-lien" onClick={() => { setSecours((v) => !v); setCode(""); setErr({}); }}>
+              {secours ? "Utiliser le code de l'application" : "Utiliser un code de secours"}
+            </button>
+          </form>
+        ) : (
         <form className="lg-cp-carte" onSubmit={valider} noValidate>
           <div className="lg-champ">
             <label className="lg-champ-label" htmlFor="cc-email">Adresse email</label>
@@ -83,11 +128,12 @@ export default function ConnexionCompte({ chemin, titre, sousTitre, badge, onCon
           {err.general && <div className="lg-bandeau" role="alert" style={{ marginTop: 0 }}><Ico nom="alerte" taille={18} /> {err.general}</div>}
           <button type="submit" className="lg-btn lg-btn-orange lg-pleine" style={{ minHeight: 52 }} disabled={envoi}>{envoi ? "Connexion…" : "Se connecter"}</button>
         </form>
+        )}
 
-        {onInscription && (
+        {!ticket && onInscription && (
           <div className="lg-cp-pied">Pas encore sur Launge ? <button type="button" className="lg-cp-lien" onClick={onInscription}>Inscrire mon restaurant</button></div>
         )}
-        {onPersonnel && (
+        {!ticket && onPersonnel && (
           <div className="lg-cp-pied">Vous travaillez dans un restaurant ? <button type="button" className="lg-cp-lien" onClick={onPersonnel}>Connexion du personnel</button></div>
         )}
       </div>
