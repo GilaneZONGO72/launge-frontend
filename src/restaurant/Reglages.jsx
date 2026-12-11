@@ -1,10 +1,9 @@
-import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import Ico from "./IconeGerant";
 import { Champ, Interrupteur } from "./Champs";
 import Profil from "./Profil";
+import Appareils from "./Appareils";
 export default function Reglages({ gerant, recrutement, setRecrutement, sauvegarderRecrutement, codeCuisine, nouveauCodeCuisine, setNouveauCodeCuisine, sauvegarderCodeCuisine, nbTables, setNbTables, lienQR, onQuitter, onEquipe, onFinances }) {
-  const [voirCode, setVoirCode] = useState(false);
   return (
     <div className="lg-pile">
       <h1 className="lg-titre lg-h1">Réglages</h1>
@@ -30,8 +29,8 @@ export default function Reglages({ gerant, recrutement, setRecrutement, sauvegar
           <div><span className="lg-legende">Code restaurant</span><strong className="lg-code">{gerant && gerant.code_unique}</strong></div>
           <div>
             <span className="lg-legende">Code cuisine</span>
-            <strong className="lg-code">{codeCuisine ? (voirCode ? codeCuisine : "••••") : "Non défini"}</strong>
-            {codeCuisine && <button className="lg-lien-bouton" onClick={() => setVoirCode((v) => !v)}><Ico nom="oeil" taille={14} /> {voirCode ? "Masquer" : "Afficher"}</button>}
+            <strong className="lg-code">{codeCuisine ? "Défini" : "Non défini"}</strong>
+            {codeCuisine && <span className="lg-legende">Le code est protégé : pour le changer, saisissez-en un nouveau ci-dessous.</span>}
           </div>
         </div>
         <Champ label="Nouveau code cuisine" aide="4 caractères minimum.">
@@ -76,6 +75,8 @@ export default function Reglages({ gerant, recrutement, setRecrutement, sauvegar
         </div>
         <button className="lg-btn lg-pleine lg-clair" style={{ marginTop: 14 }} onClick={() => window.print()}><Ico nom="imprimante" taille={18} /> Imprimer les QR codes</button>
       </section>
+
+      {gerant && !gerant.poste ? <Appareils /> : null}
 
       <button className="lg-btn lg-danger lg-pleine" onClick={onQuitter}><Ico nom="deconnexion" taille={18} /> Se déconnecter</button>
     </div>
