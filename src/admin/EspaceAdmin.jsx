@@ -9,6 +9,7 @@ import Marque from "../comptes/Marque";
 import CarteAdmin from "./CarteAdmin";
 import Confirmation from "./Confirmation";
 import FinancesAdmin from "../finances/FinancesAdmin";
+import Securite from "./Securite";
 import { ACTIONS_JOURNAL, compter, filtrer, ilYa } from "./outils";
 
 const API = "https://launge-backend-production.up.railway.app";
@@ -19,6 +20,7 @@ const ONGLETS = [
   { id: "tous", texte: "Tous" },
   { id: "finances", texte: "Finances" },
   { id: "journal", texte: "Journal" },
+  { id: "securite", texte: "Sécurité" },
 ];
 const TEXTES = {
   valider: { titre: "Valider ce restaurant ?", texte: (r) => `« ${r.nom} » pourra se connecter et apparaîtra dans la liste des restaurants.`, bouton: "Valider", danger: false },
@@ -33,6 +35,7 @@ async function appel(chemin, options) {
   if (!res.ok || data.error) {
     const e = new Error(data.error || "Une erreur est survenue.");
     e.statut = res.status;
+    e.code = data.code;
     throw e;
   }
   return data;
@@ -51,6 +54,7 @@ export default function EspaceAdmin({ onQuitter }) {
   const [info, setInfo] = useState("");
   const [essai, setEssai] = useState(0);
   const [defautFait, setDefautFait] = useState(false);
+  const [fa2Requise, setFa2Requise] = useState(false); // le serveur exige la double authentification
 
   const charger = useCallback(async () => {
     setErreur("");
@@ -58,6 +62,7 @@ export default function EspaceAdmin({ onQuitter }) {
       const liste = await appel("/api/admin/restaurants");
       setRestos(Array.isArray(liste) ? liste : []);
     } catch (e) {
+      if (e.code === "2FA_REQUISE") { setFa2Requise(true); setOnglet("securite"); setErreur(""); return; }
       setErreur(e.statut === 401 || e.statut === 403 ? "Votre session a expiré. Reconnectez-vous." : "Impossible de charger les restaurants. Vérifiez votre connexion.");
     }
     try {
@@ -75,9 +80,9 @@ export default function EspaceAdmin({ onQuitter }) {
     if (restos && !defautFait) { setDefautFait(true); if (nombres.en_attente === 0) setOnglet(nombres.valide > 0 ? "valide" : "tous"); }
   }, [restos, defautFait, nombres]);
 
-  const visibles = useMemo(() => filtrer(restos || [], onglet === "journal" || onglet === "finances" ? "tous" : onglet, recherche), [restos, onglet, recherche]);
+  const visibles = useMemo(() => filtrer(restos || [], onglet === "journal" || onglet === "finances" || onglet === "securite" ? "tous" : onglet, recherche), [restos, onglet, recherche]);
 
-  const surListe = onglet !== "journal" && onglet !== "finances";
+  const surListe = onglet !== "journal" && onglet !== "finances" && onglet !== "securite";
   const lancer = (action, resto) => { setErreurAction(""); setConfirmation({ action, resto }); };
 
   const confirmer = async () => {
@@ -131,7 +136,7 @@ export default function EspaceAdmin({ onQuitter }) {
           <div className="lg-chips" role="tablist" aria-label="Filtrer">
             {ONGLETS.map((o) => (
               <button key={o.id} type="button" role="tab" className="lg-chip" aria-pressed={onglet === o.id} aria-selected={onglet === o.id} onClick={() => setOnglet(o.id)}>
-                {o.texte}{o.id !== "journal" && o.id !== "finances" && restos ? ` (${nombres[o.id]})` : ""}
+                {o.texte}{o.id !== "journal" && o.id !== "finances" && o.id !== "securite" && restos ? ` (${nombres[o.id]})` : ""}
               </button>
             ))}
           </div>
@@ -151,6 +156,7 @@ export default function EspaceAdmin({ onQuitter }) {
           )}
 
           {onglet === "finances" && <FinancesAdmin />}
+          {onglet === "securite" && <Securite requise={fa2Requise} onQuitter={onQuitter} onActive={() => { setFa2Requise(false); setEssai((n) => n + 1); }} />}
 
           {onglet === "journal" && (
             journal === null
