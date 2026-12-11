@@ -21,6 +21,12 @@ export function libelleSemaine(debut) {
   const a = { j: d.getUTCDate(), m: d.getUTCMonth() }, b = { j: f.getUTCDate(), m: f.getUTCMonth(), a: f.getUTCFullYear() };
   return a.m === b.m ? `${a.j} au ${b.j} ${MOIS[b.m]} ${b.a}` : `${a.j} ${MOIS[a.m]} au ${b.j} ${MOIS[b.m]} ${b.a}`;
 }
+// Lundi de la semaine en cours, à l'heure du Cameroun (UTC+1, sans heure d'été) : « AAAA-MM-JJ ».
+export function lundiCourant(maintenant = Date.now()) {
+  const d = new Date(maintenant + 3600000);
+  const jour = (d.getUTCDay() + 6) % 7; // lundi = 0
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - jour)).toISOString().slice(0, 10);
+}
 export const decaler = (jour, n) => { const { a, m, j } = lire(jour); const d = new Date(Date.UTC(a, m - 1, j + n)); return d.toISOString().slice(0, 10); };
 
 // Le restaurant encaisse tout ; chaque semaine il doit à Launge sa part de la commission.
