@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { QRCodeSVG as QRCode } from "qrcode.react";
-import { supabase } from "./supabaseClient";
+import { supabase, sessionMemorisee } from "./supabaseClient";
 import "./design/tokens.css";
 import MenuClient from "./client/MenuClient";
 import Paiement from "./client/Paiement";
@@ -347,13 +347,41 @@ useEffect(() => {
     if (suivi) { setRefSuivi(suivi[1]); setVue("suivi"); }
   }, []);
 
+  // Après un rechargement de la page, on retrouve la session du personnel (jeton gardé dans l'onglet).
+  useEffect(() => {
+    const path = window.location.pathname;
+    if (path.startsWith("/menu/") || path.startsWith("/suivi/") || path === "/admin-secret-launge") return;
+    if (!sessionMemorisee()) return;
+    let annule = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API}/api/auth/moi`, { cache: "no-store" });
+        if (!res.ok || annule) return;
+        const d = await res.json();
+        if (annule || !d.restaurant) return;
+        if (d.role === "restaurant") {
+          if (d.restaurant.code_cuisine_defini) setCodeCuisine(true);
+          setGerant(d.restaurant); chargerMenu(d.restaurant.id); chargerCommandes(d.restaurant.id); setVue("gerant");
+        } else if (d.role === "personnel") {
+          setGerant({ ...d.restaurant, poste: d.poste, membre: d.nom });
+          chargerMenu(d.restaurant.id);
+          if (["manager", "caissier", "cuisinier"].includes(d.poste)) chargerCommandes(d.restaurant.id);
+          setVue("gerant");
+        } else if (d.role === "cuisine") {
+          setRestoCuisine(d.restaurant); setVue("vue-cuisine");
+        }
+      } catch { /* réseau indisponible : on reste sur l'accueil */ }
+    })();
+    return () => { annule = true; };
+  }, []);
+
   useEffect(() => {
     if (!gerant?.id) return;
     if (gerant.poste === "stock") return; // le poste stock n'a pas accès aux commandes
     chargerCommandesCuisine(gerant.id);
     if (!gerant.poste || gerant.poste === "manager") chargerStats(gerant.id);
     if (gerant.recrutement) setRecrutement(gerant.recrutement);
-    if (gerant.code_cuisine) setCodeCuisine(gerant.code_cuisine);
+    if (gerant.code_cuisine_defini) setCodeCuisine(true);
     const channel = supabase.channel("cmd-gerant")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "commandes", filter: `restaurant_id=eq.${gerant.id}` }, (payload) => {
         setCommandesCuisine(c => [payload.new, ...c]);
@@ -459,7 +487,6 @@ useEffect(() => {
     if (data.error) return alert(data.error);
     setRestoCuisine(data.restaurant); setVue("vue-cuisine");
   };
-
   const ajouterPlat = async () => {
     const res = await fetch(`${API}/api/menu`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...nouveauPlat, restaurant_id: gerant.id, prix: +nouveauPlat.prix, stock: +nouveauPlat.stock, seuil_alerte: +nouveauPlat.seuil_alerte }) });
     const data = await res.json();
@@ -483,11 +510,14 @@ useEffect(() => {
     setGerant({ ...gerant, recrutement }); alert("Sauvegardé !");
   };
 
+  // Coupe la session côté serveur (le jeton est oublié par le site dès cet appel).
+  const fermerSession = () => { try { fetch(`${API}/api/auth/deconnexion`, { method: "POST" }).catch(() => {}); } catch { /* ignoré */ } };
+
   const sauvegarderCodeCuisine = async () => {
     if (!nouveauCodeCuisine || nouveauCodeCuisine.length < 4) return alert("Min. 4 caractères.");
     const res = await fetch(`${API}/api/restaurants/${gerant.id}/code-cuisine`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code_cuisine: nouveauCodeCuisine }) });
     const data = await res.json(); if (data.error) return alert(data.error);
-    setCodeCuisine(nouveauCodeCuisine); setNouveauCodeCuisine(""); alert("Code cuisine mis à jour !");
+    setCodeCuisine(true); setNouveauCodeCuisine(""); alert("Code cuisine mis à jour. Les appareils de la cuisine déjà connectés devront se reconnecter avec le nouveau code.");
   };
 
  const passerCommande = async (modePaiement, extras = {}) => {
@@ -573,7 +603,7 @@ useEffect(() => {
       onRetour={() => setVue("accueil")}
     />
   );
-  if (vue === "vue-cuisine") return <VueCuisine restaurant={restoCuisine} commandes={commandesCuisine} audioRef={audioRef} onQuitter={() => { setRestoCuisine(null); setCommandesCuisine([]); setNouvellesCommandes(0); setVue("accueil"); }} />;
+  if (vue === "vue-cuisine") return <VueCuisine restaurant={restoCuisine} commandes={commandesCuisine} audioRef={audioRef} onQuitter={() => { fermerSession(); setRestoCuisine(null); setCommandesCuisine([]); setNouvellesCommandes(0); setVue("accueil"); }} />;
   if (vue === "login-cuisine") return (
     <div style={{
       minHeight: "100vh",
@@ -614,7 +644,7 @@ useEffect(() => {
             {nouvellesCommandes > 0 && <p style={{ margin: 0, fontSize: 11, color: "#fff", fontWeight: 700 }}>{nouvellesCommandes} nouvelle(s) commande(s)</p>}
           </div>
         </div>
-        <button onClick={() => { setRestoCuisine(null); setCommandesCuisine([]); setNouvellesCommandes(0); setVue("accueil"); }} style={{ background: "rgba(255,255,255,0.2)", color: "#fff", border: "1px solid rgba(255,255,255,0.3)", borderRadius: 10, padding: "8px 14px", fontSize: 13, cursor: "pointer", fontFamily: theme.font, fontWeight: 600 }}>Quitter</button>
+        <button onClick={() => { fermerSession(); setRestoCuisine(null); setCommandesCuisine([]); setNouvellesCommandes(0); setVue("accueil"); }} style={{ background: "rgba(255,255,255,0.2)", color: "#fff", border: "1px solid rgba(255,255,255,0.3)", borderRadius: 10, padding: "8px 14px", fontSize: 13, cursor: "pointer", fontFamily: theme.font, fontWeight: 600 }}>Quitter</button>
       </div>
       <div style={{ padding: 16, maxWidth: 600, margin: "0 auto" }}>
         {commandesCuisine.length === 0 && (
@@ -667,7 +697,7 @@ useEffect(() => {
       </div>
     </div>
   );
-if (vue === "admin-dashboard") return <EspaceAdmin onQuitter={() => { setAdmin(null); setVue("accueil"); }} />;
+if (vue === "admin-dashboard") return <EspaceAdmin onQuitter={() => { fermerSession(); setAdmin(null); setVue("accueil"); }} />;
   if (vue === "admin-dashboard") {
     const enAttente = restosAdmin.filter(r => r.statut === "en_attente");
     const valides = restosAdmin.filter(r => r.statut === "valide");
@@ -679,7 +709,7 @@ if (vue === "admin-dashboard") return <EspaceAdmin onQuitter={() => { setAdmin(n
             <div style={{ width: 38, height: 38, borderRadius: 10, background: "rgba(255,255,255,0.15)", backdropFilter: "blur(10px)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" }}>{Icons.shield}</div>
             <span style={{ fontWeight: 700, color: "#fff" }}>Administration Launge</span>
           </div>
-          <button onClick={() => { setAdmin(null); setVue("accueil"); }} style={{ background: "rgba(255,255,255,0.15)", color: "#fff", border: "1px solid rgba(255,255,255,0.25)", borderRadius: 10, padding: "8px 14px", fontSize: 13, cursor: "pointer", fontFamily: theme.font, fontWeight: 600 }}>Déconnexion</button>
+          <button onClick={() => { fermerSession(); setAdmin(null); setVue("accueil"); }} style={{ background: "rgba(255,255,255,0.15)", color: "#fff", border: "1px solid rgba(255,255,255,0.25)", borderRadius: 10, padding: "8px 14px", fontSize: 13, cursor: "pointer", fontFamily: theme.font, fontWeight: 600 }}>Déconnexion</button>
         </div>
         <div style={{ padding: 16, maxWidth: 600, margin: "0 auto" }}>
           {enAttente.length > 0 && (
@@ -1090,7 +1120,7 @@ if (vue === "menu") return (
       recrutement={recrutement} setRecrutement={setRecrutement} sauvegarderRecrutement={sauvegarderRecrutement}
       codeCuisine={codeCuisine} nouveauCodeCuisine={nouveauCodeCuisine} setNouveauCodeCuisine={setNouveauCodeCuisine} sauvegarderCodeCuisine={sauvegarderCodeCuisine}
       nbTables={nbTables} setNbTables={setNbTables} lienQR={lienQR}
-      onQuitter={() => { setGerant(null); setVue("accueil"); }}
+      onQuitter={() => { fermerSession(); setGerant(null); setCodeCuisine(""); setVue("accueil"); }}
     />
   );
 
@@ -1120,7 +1150,7 @@ if (vue === "menu") return (
               <p style={{ margin: 0, fontSize: 11, color: "rgba(255,255,255,0.8)" }}>Tableau de bord</p>
             </div>
           </div>
-          <button onClick={() => { setGerant(null); setVue("accueil"); }} style={{ background: "rgba(255,255,255,0.2)", color: "#fff", border: "1px solid rgba(255,255,255,0.3)", borderRadius: 10, padding: "8px 14px", fontSize: 13, display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontFamily: theme.font, fontWeight: 600 }}>{Icons.logout} Quitter</button>
+          <button onClick={() => { fermerSession(); setGerant(null); setCodeCuisine(""); setVue("accueil"); }} style={{ background: "rgba(255,255,255,0.2)", color: "#fff", border: "1px solid rgba(255,255,255,0.3)", borderRadius: 10, padding: "8px 14px", fontSize: 13, display: "flex", alignItems: "center", gap: 6, cursor: "pointer", fontFamily: theme.font, fontWeight: 600 }}>{Icons.logout} Quitter</button>
         </div>
 
         {/* TABS */}
@@ -1397,7 +1427,7 @@ if (vue === "menu") return (
               {codeCuisine && (
                 <div style={{ background: "#fff5f0", borderRadius: 14, padding: "16px 20px", marginBottom: 16, border: "1px solid rgba(255,107,53,0.2)" }}>
                   <p style={{ margin: "0 0 4px", fontSize: 11, color: "#9ca3af", fontWeight: 600, textTransform: "uppercase" }}>Code actuel</p>
-                  <p style={{ margin: 0, fontWeight: 800, fontSize: 24, letterSpacing: 8, color: theme.orange }}>{codeCuisine}</p>
+                  <p style={{ margin: 0, fontWeight: 800, fontSize: 24, letterSpacing: 8, color: theme.orange }}>{typeof codeCuisine === "string" ? codeCuisine : "Défini"}</p>
                 </div>
               )}
               <div style={{ background: "#f9fafb", borderRadius: 14, padding: "14px 18px", marginBottom: 16, border: "1px solid #e5e7eb" }}>
