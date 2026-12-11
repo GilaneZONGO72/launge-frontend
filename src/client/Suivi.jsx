@@ -3,6 +3,7 @@ import Icon from "../design/Icon";
 import "./client.css";
 import SuiviPlus from "../promos/SuiviPlus";
 import BoutonNotifications from "../notifications/BoutonNotifications";
+import { ouvrirFlux } from "../temps_reel";
 
 const API = "https://launge-backend-production.up.railway.app";
 const fcfa = (n) => Number(n || 0).toLocaleString("fr-FR");
@@ -29,6 +30,7 @@ export default function Suivi({ reference, onAccueil, intervalleMs = 5000 }) {
   const [copie, setCopie] = useState(false);
   const echecs = useRef(0);
   const dernier = useRef(null);
+  const direct = useRef(false); // le flux en direct est connecté
 
   const charger = useCallback(async () => {
     try {
@@ -53,14 +55,24 @@ export default function Suivi({ reference, onAccueil, intervalleMs = 5000 }) {
       if (fini) return;
       const r = document.hidden ? "suite" : await charger();
       if (fini || r === "stop") return;
-      const attente = Math.min(intervalleMs * 2 ** Math.min(echecs.current, 3), 30000);
+      // Flux en direct actif : simple contrôle toutes les 30 s ; sinon sondage normal.
+      const base = direct.current ? 30000 : intervalleMs;
+      const attente = Math.min(base * 2 ** Math.min(echecs.current, 3), 30000);
       minuteur = setTimeout(boucle, attente);
     };
+    const flux = ouvrirFlux(`${API}/api/suivi/${encodeURIComponent(reference)}/flux`, {
+      surEvenement: () => { if (!fini) { clearTimeout(minuteur); boucle(); } },
+      surEtat: (e) => {
+        const avant = direct.current;
+        direct.current = e === "connecte";
+        if (!fini && avant !== direct.current) { clearTimeout(minuteur); boucle(); } // coupure : on revient au rythme normal tout de suite
+      },
+    });
     const reveil = () => { if (!document.hidden && !fini) { clearTimeout(minuteur); boucle(); } };
     boucle();
     document.addEventListener("visibilitychange", reveil);
-    return () => { fini = true; clearTimeout(minuteur); document.removeEventListener("visibilitychange", reveil); };
-  }, [charger, intervalleMs]);
+    return () => { fini = true; flux.fermer(); clearTimeout(minuteur); document.removeEventListener("visibilitychange", reveil); };
+  }, [charger, intervalleMs, reference]);
 
   const copier = async () => {
     try { await navigator.clipboard.writeText(window.location.href); setCopie(true); setTimeout(() => setCopie(false), 2500); } catch { /* ignoré */ }
