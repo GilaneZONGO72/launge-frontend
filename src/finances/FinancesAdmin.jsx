@@ -3,7 +3,7 @@ import Ico from "../comptes/IconesComptes";
 import Confirmation from "../admin/Confirmation";
 import { ilYa } from "../admin/outils";
 import "./finances.css";
-import { decaler, fcfa, libelleSemaine, phraseDu } from "./outils";
+import { decaler, fcfa, libelleSemaine, lundiCourant, phraseDu } from "./outils";
 
 const API = "https://launge-backend-production.up.railway.app";
 async function appel(chemin, options) {
@@ -23,6 +23,7 @@ export default function FinancesAdmin() {
   const [occupe, setOccupe] = useState(false);
   const [erreurAction, setErreurAction] = useState("");
   const [formules, setFormules] = useState(null);
+  const [enCours, setEnCours] = useState(null); // résumé de la semaine en cours (ligne du haut)
   const [confF, setConfF] = useState(null); // { r, vers }
   const chargerFormules = useCallback(async () => {
     try { setFormules(await appel("/api/admin/formules")); } catch { setFormules([]); }
@@ -45,7 +46,17 @@ export default function FinancesAdmin() {
   }, [semaine]);
   useEffect(() => { charger(); }, [charger]);
 
+  useEffect(() => {
+    let annule = false;
+    appel(`/api/admin/finances?semaine=${lundiCourant()}`)
+      .then((x) => { if (!annule) setEnCours(x); })
+      .catch(() => { if (!annule) setEnCours(null); });
+    return () => { annule = true; };
+  }, [d]);
+
   const courante = d ? d.semaine_debut : semaine;
+  const dus = enCours && enCours.restaurants ? enCours.restaurants.filter((r) => Number(r.part_launge) > 0) : [];
+  const dusTotal = dus.reduce((n, r) => n + Number(r.part_launge || 0), 0);
   const confirmer = async () => {
     setOccupe(true); setErreurAction("");
     try {
@@ -65,6 +76,13 @@ export default function FinancesAdmin() {
         <strong>{courante ? `Semaine du ${libelleSemaine(courante)}` : "Chargement…"}</strong>
         <button type="button" className="lg-btn lg-btn-rond" onClick={() => aller(1)} disabled={!courante} aria-label="Semaine suivante"><Ico nom="suivant" /></button>
       </div>
+
+      {enCours && d && d.semaine_debut !== lundiCourant() && (
+        <div className="lg-fin-solde" data-testid="semaine-en-cours" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <span>Cette semaine, en cours : {fcfa(dusTotal)} dus par {dus.length} restaurant{dus.length > 1 ? "s" : ""}</span>
+          <button type="button" className="lg-btn lg-clair" onClick={() => setSemaine(lundiCourant())}>Voir cette semaine</button>
+        </div>
+      )}
 
       <section className="lg-promo-carte" aria-label="Formules des restaurants">
         <h2 className="lg-titre lg-h3">Formules des restaurants</h2>
