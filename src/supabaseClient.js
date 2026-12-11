@@ -5,12 +5,20 @@
 //  App.jsx n'a pas besoin de changer. Ce fichier disparaîtra avec la refonte.
 // ============================================================
 const API = "https://launge-backend-production.up.railway.app";
-const INTERVALLE_MS = 6000; // fréquence de mise à jour des commandes
+import { ouvrirFlux } from "./temps_reel";
+const INTERVALLE_MS = 6000; // sondage de secours quand le flux en direct est coupé
+const INTERVALLE_LENT_MS = 30000; // sondage de contrôle quand le flux en direct fonctionne
 const TAILLE_MAX_PHOTO = 1280; // px, côté le plus long
 const TYPES_PHOTO = ["image/jpeg", "image/png", "image/webp"];
 
 /* ───────────── Session : le jeton reçu à la connexion ───────────── */
-let jeton = null;
+// Le jeton du personnel est gardé dans sessionStorage : il survit au rechargement de la page,
+// mais disparaît quand l'onglet est fermé. Celui de l'administrateur n'est JAMAIS gardé.
+const CLE_JETON = "launge_jeton";
+const lireStocke = () => { try { return window.sessionStorage.getItem(CLE_JETON); } catch { return null; } };
+const ecrireStocke = (v) => { try { if (v) window.sessionStorage.setItem(CLE_JETON, v); else window.sessionStorage.removeItem(CLE_JETON); } catch { /* stockage indisponible */ } };
+let jeton = typeof window !== "undefined" ? lireStocke() : null;
+export const sessionMemorisee = () => Boolean(jeton);
 
 if (typeof window !== "undefined" && !window.__launge_fetch) {
   window.__launge_fetch = true;
@@ -20,15 +28,22 @@ if (typeof window !== "undefined" && !window.__launge_fetch) {
   window.fetch = async (url, options = {}) => {
     if (typeof url !== "string" || !url.startsWith(API)) return fetchNatif(url, options);
     const headers = new Headers(options.headers || {});
-    if (jeton && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${jeton}`);
+    const nous = Boolean(jeton) && !headers.has("Authorization"); // l'appel utilise le jeton du site (pas celui d'un compte client)
+    if (nous) headers.set("Authorization", `Bearer ${jeton}`);
+    const chemin = new URL(url).pathname;
+    // Déconnexion : le jeton est oublié tout de suite (il part une dernière fois dans cet appel pour couper la session côté serveur).
+    if (chemin === "/api/auth/deconnexion") { jeton = null; ecrireStocke(null); }
     const res = await fetchNatif(url, { ...options, headers });
-    if (res.ok && /\/connexion(-cuisine)?$/.test(new URL(url).pathname)) {
+    if (res.ok && /\/(connexion|connexion-cuisine|connexion-2fa|2fa\/activer)$/.test(chemin)) {
       try {
         const data = await res.clone().json();
-        if (data && data.token) jeton = data.token;
+        if (data && data.token) {
+          jeton = data.token;
+          ecrireStocke(chemin.startsWith("/api/admin/") ? null : jeton);
+        }
       } catch { /* réponse sans jeton : ignoré */ }
     }
-    if (res.status === 401 && jeton) jeton = null; // session expirée
+    if (res.status === 401 && nous) { jeton = null; ecrireStocke(null); } // session expirée ou coupée
     return res;
   };
 }
@@ -95,7 +110,11 @@ function creerCanal() {
   let minuteur = null;
   let instantane = null; // commandes en cours connues
   let enCours = false;
+  let relire = false; // un événement est arrivé pendant une lecture : on relit juste après
   let arrete = false;
+  let flux = null;
+  let fluxOk = false;
+  let dernierPassage = 0;
 
   const emettre = (evenement, ligne) => {
     for (const a of abonnements) {
@@ -104,8 +123,10 @@ function creerCanal() {
   };
 
   const sonder = async () => {
-    if (enCours || arrete || !restaurantId) return;
+    if (arrete || !restaurantId) return;
+    if (enCours) { relire = true; return; }
     enCours = true;
+    dernierPassage = Date.now();
     try {
       const res = await fetch(`${API}/api/commandes/${restaurantId}`, { cache: "no-cache" });
       if (res.status === 401 || res.status === 403) {
@@ -130,6 +151,7 @@ function creerCanal() {
       instantane = actives;
     } catch { /* réseau instable : on réessaie au prochain passage */ } finally {
       enCours = false;
+      if (relire) { relire = false; sonder(); }
     }
   };
 
@@ -144,8 +166,18 @@ function creerCanal() {
     },
     subscribe() {
       canauxActifs.add(canal);
-      minuteur = setInterval(() => { if (!document.hidden) sonder(); }, INTERVALLE_MS);
+      // Le flux en direct déclenche la lecture dès qu'une commande change ; le sondage ne sert plus que de filet de sécurité.
+      minuteur = setInterval(() => {
+        if (document.hidden) return;
+        if (!fluxOk || Date.now() - dernierPassage >= INTERVALLE_LENT_MS) sonder();
+      }, INTERVALLE_MS);
       if (typeof document !== "undefined") document.addEventListener("visibilitychange", auRetour);
+      if (restaurantId) {
+        flux = ouvrirFlux(`${API}/api/commandes/${restaurantId}/flux`, {
+          surEvenement: () => sonder(),
+          surEtat: (e) => { fluxOk = e === "connecte"; if (fluxOk) sonder(); },
+        });
+      }
       sonder();
       return canal;
     },
@@ -161,6 +193,7 @@ function creerCanal() {
     _arreter() {
       arrete = true;
       clearInterval(minuteur);
+      if (flux) flux.fermer();
       canauxActifs.delete(canal);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", auRetour);
     },
