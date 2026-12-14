@@ -1,13 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient";
 import Ico from "./IconeGerant";
 import { Champ, Feuille, Interrupteur } from "./Champs";
-import { fcfa, separerCategorie, assemblerCategorie, structureMenu } from "./calculs";
+import { fcfa, separerCategorie, assemblerCategorie, structureMenu, estBoisson, ordonnerSous, SECTIONS_TYPES, SOUS_SPECIALITES } from "./calculs";
 import { prixClient } from "../finances/outils";
 
 const API = "https://launge-backend-production.up.railway.app";
-const VIDE = { nom: "", prix: "", section: "Plats", sous: "", stock: "", seuil_alerte: "", image_url: "", disponible: true };
-const SECTIONS_SUGGEREES = ["Plats", "Boissons", "Entrées", "Desserts"];
+const VIDE = { nom: "", prix: "", section: "Nos spécialités", sous: "", stock: "", seuil_alerte: "", image_url: "", disponible: true };
+// La nourriture n'est pas comptée : on lui donne un stock illimité (jamais « épuisé » à cause du stock).
+const STOCK_ILLIMITE = 1000000;
 
 async function appel(url, options) {
   const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
@@ -16,10 +17,19 @@ async function appel(url, options) {
   return data;
 }
 
-function FormulairePlat({ initial, gerantId, sections, actif, onFermer, onEnregistre, onRetire }) {
+function FormulairePlat({ initial, defaut, gerantId, sections, actif, onFermer, onEnregistre, onRetire }) {
   const edition = Boolean(initial && initial.id);
-  const [b, setB] = useState({ ...VIDE, ...(initial || {}), ...(initial && initial.id ? separerCategorie(initial.categorie) : {}) });
-  const sousPossibles = (sections.find((x) => x.nom.toLowerCase() === String(b.section || "").trim().toLowerCase()) || { sous: [] }).sous;
+  const noms = [...new Set([...SECTIONS_TYPES, ...sections.map((x) => x.nom)])];
+  const depart = edition ? separerCategorie(initial.categorie) : { section: (defaut && defaut.section) || VIDE.section, sous: (defaut && defaut.sous) || "" };
+  const [b, setB] = useState({ ...VIDE, ...(initial || {}), ...depart });
+  const [autreSec, setAutreSec] = useState(!noms.includes(depart.section));
+  const sousConnus = (nomSection) => {
+    const x = sections.find((y) => y.nom === nomSection);
+    return ordonnerSous([...(nomSection === "Nos spécialités" ? SOUS_SPECIALITES : []), ...(x ? x.sous : [])]);
+  };
+  const [autreSous, setAutreSous] = useState(Boolean(depart.sous) && !sousConnus(depart.section).includes(depart.sous));
+  const sousListe = autreSec ? [] : sousConnus(b.section);
+  const boisson = estBoisson(b.section);
   const [envoi, setEnvoi] = useState(false);
   const [photo, setPhoto] = useState(false);
   const [erreur, setErreur] = useState("");
@@ -44,7 +54,8 @@ function FormulairePlat({ initial, gerantId, sections, actif, onFermer, onEnregi
     setEnvoi(true); setErreur("");
     const corps = {
       nom: b.nom.trim(), prix: Number(b.prix), categorie,
-...(edition ? {} : { stock: b.stock === "" ? 0 : Number(b.stock) }), seuil_alerte: b.seuil_alerte === "" ? 0 : Number(b.seuil_alerte),
+      ...(edition ? {} : { stock: boisson ? (b.stock === "" ? 0 : Number(b.stock)) : STOCK_ILLIMITE }),
+      seuil_alerte: boisson ? (b.seuil_alerte === "" ? 0 : Number(b.seuil_alerte)) : 0,
       image_url: b.image_url || null, disponible: b.disponible !== false,
     };
     try {
@@ -72,19 +83,36 @@ function FormulairePlat({ initial, gerantId, sections, actif, onFermer, onEnregi
       <div className="lg-form">
         <Champ label="Nom du plat"><input className="lg-input" value={b.nom} onChange={(e) => maj("nom", e.target.value)} placeholder="Ex : Ndolé spécial" autoFocus /></Champ>
         <Champ label="Prix (FCFA)" aide={!actif ? "Période d'essai : vos clients voient exactement ce prix." : Number(b.prix) > 0 ? `Vos clients verront ${fcfa(prixClient(b.prix))} FCFA (frais de service Launge de 1 % inclus).` : "Vos clients verront ce prix majoré de 1 % (frais de service Launge)."}><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.prix} onChange={(e) => maj("prix", e.target.value)} placeholder="2500" /></Champ>
-        <Champ label="Section" aide="La grande partie du menu où le plat apparaît. Ex : Plats, Boissons, Nos spécialités.">
-          <input className="lg-input" list="lg-sections" value={b.section} onChange={(e) => maj("section", e.target.value.replace(/\//g, ""))} placeholder="Ex : Nos spécialités" />
-          <datalist id="lg-sections">{[...new Set([...SECTIONS_SUGGEREES, ...sections.map((x) => x.nom)])].map((c) => <option key={c} value={c} />)}</datalist>
+        <Champ label="Section" aide="Où le plat apparaît dans le menu. « Les plats de la semaine » est facultative.">
+          <select className="lg-input" value={autreSec ? "__autre" : b.section} onChange={(e) => {
+            const v = e.target.value;
+            if (v === "__autre") { setAutreSec(true); setAutreSous(false); setB((x) => ({ ...x, section: "", sous: "" })); }
+            else { setAutreSec(false); setAutreSous(false); setB((x) => ({ ...x, section: v, sous: "" })); }
+          }}>
+            {noms.map((n) => <option key={n} value={n}>{n}</option>)}
+            <option value="__autre">Autre section…</option>
+          </select>
+          {autreSec && <input className="lg-input" style={{ marginTop: 8 }} value={b.section} onChange={(e) => maj("section", e.target.value.replace(/\//g, ""))} placeholder="Nom de la nouvelle section, ex : Desserts" autoFocus />}
         </Champ>
-        <Champ label="Catégorie dans la section (facultatif)" aide="Pour ranger les plats d'une section. Ex : Poulet, Poisson, Porc.">
-          <input className="lg-input" list="lg-sous" value={b.sous} onChange={(e) => maj("sous", e.target.value.replace(/\//g, ""))} placeholder="Ex : Poulet" />
-          <datalist id="lg-sous">{sousPossibles.map((c) => <option key={c} value={c} />)}</datalist>
+        <Champ label="Catégorie (facultatif)" aide={b.section === "Nos spécialités" ? "Ex : Poulet, Poisson, Autre." : "Pour ranger les plats de cette section."}>
+          <select className="lg-input" value={autreSous ? "__autre" : b.sous} onChange={(e) => {
+            const v = e.target.value;
+            if (v === "__autre") { setAutreSous(true); setB((x) => ({ ...x, sous: "" })); }
+            else { setAutreSous(false); setB((x) => ({ ...x, sous: v })); }
+          }}>
+            <option value="">Aucune catégorie</option>
+            {sousListe.map((n) => <option key={n} value={n}>{n}</option>)}
+            <option value="__autre">Nouvelle catégorie…</option>
+          </select>
+          {autreSous && <input className="lg-input" style={{ marginTop: 8 }} value={b.sous} onChange={(e) => maj("sous", e.target.value.replace(/\//g, ""))} placeholder="Nom de la catégorie, ex : Porc" autoFocus />}
         </Champ>
-        <div className="lg-form-duo">
-          {!edition && <Champ label="Stock de départ"><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.stock} onChange={(e) => maj("stock", e.target.value)} placeholder="20" /></Champ>}
-          <Champ label="Seuil d'alerte"><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.seuil_alerte} onChange={(e) => maj("seuil_alerte", e.target.value)} placeholder="5" /></Champ>
-        </div>
-        {edition && <p className="lg-legende" style={{ margin: 0 }}>Pour changer la quantité en stock, utilisez l'onglet Stock : chaque changement y est enregistré.</p>}
+        {boisson && (
+          <div className="lg-form-duo">
+            {!edition && <Champ label="Stock de départ"><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.stock} onChange={(e) => maj("stock", e.target.value)} placeholder="20" /></Champ>}
+            <Champ label="Seuil d'alerte"><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.seuil_alerte} onChange={(e) => maj("seuil_alerte", e.target.value)} placeholder="5" /></Champ>
+          </div>
+        )}
+        {edition && boisson && <p className="lg-legende" style={{ margin: 0 }}>Pour changer la quantité en stock, utilisez l'onglet Stock : chaque changement y est enregistré.</p>}
           <div className="lg-ligne-inter">
           <span><strong>Disponible à la commande</strong><span className="lg-champ-aide">Désactivez pour masquer temporairement le plat.</span></span>
           <Interrupteur actif={b.disponible !== false} onChange={(v) => maj("disponible", v)} label="Disponible à la commande" />
@@ -107,8 +135,26 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
   const [feuille, setFeuille] = useState(null); // null | {} (nouveau) | plat (modification)
   const [erreur, setErreur] = useState("");
 
-  const sections = useMemo(() => structureMenu(menu), [menu]);
-  const filtreEff = sections.some((x) => x.nom === filtre) ? filtre : sections.length === 1 ? sections[0].nom : "Toutes";
+  const sections = useMemo(() => structureMenu(menu, true), [menu]);
+  const filtreEff = sections.some((x) => x.nom === filtre) ? filtre : "Toutes";
+
+  // Les plats déjà créés avec un petit stock (hors boissons) passent en stock illimité, une seule fois.
+  useEffect(() => {
+    const aCorriger = menu.filter((p) => !estBoisson(p.categorie) && Number(p.stock) < 100000);
+    if (!aCorriger.length) return undefined;
+    let annule = false;
+    (async () => {
+      for (const p of aCorriger) {
+        try {
+          const d = await appel(`${API}/api/stock/${p.id}`, { method: "PUT", body: JSON.stringify({ stock: STOCK_ILLIMITE }) });
+          if (annule) return;
+          setMenu((m) => m.map((x) => (x.id === p.id ? { ...x, ...d } : x)));
+        } catch { /* poste sans droit sur le stock : sans importance */ }
+      }
+    })();
+    return () => { annule = true; };
+  }, [menu.length, gerant.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const sousDeFiltre = (sections.find((x) => x.nom === filtreEff) || { sous: [] }).sous;
   const plats = menu.filter((p) => {
     const { section, sous } = separerCategorie(p.categorie);
@@ -148,8 +194,9 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
       ) : (
         <div className="lg-grille">
           {plats.map((p) => {
-            const epuise = p.stock <= 0;
-            const bas = !epuise && typeof p.seuil_alerte === "number" && p.seuil_alerte > 0 && p.stock <= p.seuil_alerte;
+            const boisson = estBoisson(p.categorie);
+            const epuise = boisson && p.stock <= 0;
+            const bas = boisson && !epuise && typeof p.seuil_alerte === "number" && p.seuil_alerte > 0 && p.stock <= p.seuil_alerte;
             return (
               <article className="lg-plat" key={p.id} data-indispo={p.disponible === false || epuise}>
                 <button className="lg-plat-photo lg-plat-bouton" onClick={() => setFeuille(p)} aria-label={`Modifier ${p.nom}`}>
@@ -163,7 +210,7 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
                 </button>
                 <div className="lg-plat-corps">
                   <h3 className="lg-plat-nom">{p.nom}</h3>
-                  <span className="lg-plat-cat">{(() => { const { section, sous } = separerCategorie(p.categorie); return sous ? `${section} · ${sous}` : section; })()} · {p.stock} en stock</span>
+                  <span className="lg-plat-cat">{(() => { const { section, sous } = separerCategorie(p.categorie); return sous ? `${section} · ${sous}` : section; })()}{boisson ? ` · ${p.stock} en stock` : ""}</span>
                   <div className="lg-prix">{fcfa(p.prix)}<small>FCFA</small></div>
                   <div className="lg-ligne-inter" style={{ marginTop: 8 }}>
                     <span className="lg-legende">Disponible</span>
@@ -179,6 +226,7 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
       {feuille && (
         <FormulairePlat
           initial={feuille.id ? feuille : null}
+          defaut={{ section: filtreEff !== "Toutes" ? filtreEff : undefined, sous: filtreEff !== "Toutes" && filtreSous !== "Toutes" ? filtreSous : "" }}
           gerantId={gerant.id}
           sections={sections}
           actif={actif}
