@@ -2,12 +2,12 @@ import { useMemo, useState } from "react";
 import { supabase } from "../supabaseClient";
 import Ico from "./IconeGerant";
 import { Champ, Feuille, Interrupteur } from "./Champs";
-import { fcfa } from "./calculs";
+import { fcfa, separerCategorie, assemblerCategorie, structureMenu } from "./calculs";
 import { prixClient } from "../finances/outils";
 
 const API = "https://launge-backend-production.up.railway.app";
-const VIDE = { nom: "", prix: "", categorie: "Plats", stock: "", seuil_alerte: "", image_url: "", disponible: true };
-const CATEGORIES_SUGGEREES = ["Plats", "Boissons", "Entrées", "Desserts"];
+const VIDE = { nom: "", prix: "", section: "Plats", sous: "", stock: "", seuil_alerte: "", image_url: "", disponible: true };
+const SECTIONS_SUGGEREES = ["Plats", "Boissons", "Entrées", "Desserts"];
 
 async function appel(url, options) {
   const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
@@ -16,9 +16,10 @@ async function appel(url, options) {
   return data;
 }
 
-function FormulairePlat({ initial, gerantId, categories, actif, onFermer, onEnregistre, onRetire }) {
+function FormulairePlat({ initial, gerantId, sections, actif, onFermer, onEnregistre, onRetire }) {
   const edition = Boolean(initial && initial.id);
-  const [b, setB] = useState({ ...VIDE, ...(initial || {}) });
+  const [b, setB] = useState({ ...VIDE, ...(initial || {}), ...(initial && initial.id ? separerCategorie(initial.categorie) : {}) });
+  const sousPossibles = (sections.find((x) => x.nom.toLowerCase() === String(b.section || "").trim().toLowerCase()) || { sous: [] }).sous;
   const [envoi, setEnvoi] = useState(false);
   const [photo, setPhoto] = useState(false);
   const [erreur, setErreur] = useState("");
@@ -38,9 +39,11 @@ function FormulairePlat({ initial, gerantId, categories, actif, onFermer, onEnre
   const enregistrer = async () => {
     if (!b.nom.trim()) return setErreur("Donnez un nom au plat.");
     if (b.prix === "" || isNaN(Number(b.prix)) || Number(b.prix) < 0) return setErreur("Indiquez un prix valide.");
+    const categorie = assemblerCategorie(b.section, b.sous);
+    if (categorie.length > 60) return setErreur("Section et catégorie sont trop longues (60 caractères au total).");
     setEnvoi(true); setErreur("");
     const corps = {
-      nom: b.nom.trim(), prix: Number(b.prix), categorie: (b.categorie || "Plats").trim(),
+      nom: b.nom.trim(), prix: Number(b.prix), categorie,
 ...(edition ? {} : { stock: b.stock === "" ? 0 : Number(b.stock) }), seuil_alerte: b.seuil_alerte === "" ? 0 : Number(b.seuil_alerte),
       image_url: b.image_url || null, disponible: b.disponible !== false,
     };
@@ -69,9 +72,13 @@ function FormulairePlat({ initial, gerantId, categories, actif, onFermer, onEnre
       <div className="lg-form">
         <Champ label="Nom du plat"><input className="lg-input" value={b.nom} onChange={(e) => maj("nom", e.target.value)} placeholder="Ex : Ndolé spécial" autoFocus /></Champ>
         <Champ label="Prix (FCFA)" aide={!actif ? "Période d'essai : vos clients voient exactement ce prix." : Number(b.prix) > 0 ? `Vos clients verront ${fcfa(prixClient(b.prix))} FCFA (frais de service Launge de 1 % inclus).` : "Vos clients verront ce prix majoré de 1 % (frais de service Launge)."}><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.prix} onChange={(e) => maj("prix", e.target.value)} placeholder="2500" /></Champ>
-        <Champ label="Catégorie">
-          <input className="lg-input" list="lg-categories" value={b.categorie} onChange={(e) => maj("categorie", e.target.value)} />
-          <datalist id="lg-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+        <Champ label="Section" aide="La grande partie du menu où le plat apparaît. Ex : Plats, Boissons, Nos spécialités.">
+          <input className="lg-input" list="lg-sections" value={b.section} onChange={(e) => maj("section", e.target.value.replace(/\//g, ""))} placeholder="Ex : Nos spécialités" />
+          <datalist id="lg-sections">{[...new Set([...SECTIONS_SUGGEREES, ...sections.map((x) => x.nom)])].map((c) => <option key={c} value={c} />)}</datalist>
+        </Champ>
+        <Champ label="Catégorie dans la section (facultatif)" aide="Pour ranger les plats d'une section. Ex : Poulet, Poisson, Porc.">
+          <input className="lg-input" list="lg-sous" value={b.sous} onChange={(e) => maj("sous", e.target.value.replace(/\//g, ""))} placeholder="Ex : Poulet" />
+          <datalist id="lg-sous">{sousPossibles.map((c) => <option key={c} value={c} />)}</datalist>
         </Champ>
         <div className="lg-form-duo">
           {!edition && <Champ label="Stock de départ"><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.stock} onChange={(e) => maj("stock", e.target.value)} placeholder="20" /></Champ>}
@@ -95,13 +102,19 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
   const avecPrix = menu.filter((x) => Number(x.prix) > 0 && x.prix_client != null);
   const actif = avecPrix.length ? avecPrix.some((x) => Number(x.prix_client) > Number(x.prix)) : gerant.formule === "actif";
   const [filtre, setFiltre] = useState("Toutes");
+  const [filtreSous, setFiltreSous] = useState("Toutes");
   const [recherche, setRecherche] = useState("");
   const [feuille, setFeuille] = useState(null); // null | {} (nouveau) | plat (modification)
   const [erreur, setErreur] = useState("");
 
-  const categories = useMemo(() => [...new Set([...CATEGORIES_SUGGEREES, ...menu.map((m) => m.categorie).filter(Boolean)])], [menu]);
-  const presentes = useMemo(() => ["Toutes", ...new Set(menu.map((m) => m.categorie).filter(Boolean))], [menu]);
-  const plats = menu.filter((p) => (filtre === "Toutes" || p.categorie === filtre) && (!recherche.trim() || (p.nom || "").toLowerCase().includes(recherche.trim().toLowerCase())));
+  const sections = useMemo(() => structureMenu(menu), [menu]);
+  const filtreEff = sections.some((x) => x.nom === filtre) ? filtre : sections.length === 1 ? sections[0].nom : "Toutes";
+  const sousDeFiltre = (sections.find((x) => x.nom === filtreEff) || { sous: [] }).sous;
+  const plats = menu.filter((p) => {
+    const { section, sous } = separerCategorie(p.categorie);
+    return (filtreEff === "Toutes" || section === filtreEff) && (filtreSous === "Toutes" || sous === filtreSous)
+      && (!recherche.trim() || (p.nom || "").toLowerCase().includes(recherche.trim().toLowerCase()));
+  });
 
   const basculer = async (p) => {
     setErreur("");
@@ -118,9 +131,14 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
         <button className="lg-btn lg-btn-orange" onClick={() => setFeuille({})}><Ico nom="plus" taille={18} /> Ajouter</button>
       </div>
       <div className="lg-recherche"><Ico nom="recherche" taille={18} /><input type="search" placeholder="Rechercher un plat" value={recherche} onChange={(e) => setRecherche(e.target.value)} aria-label="Rechercher dans le menu" /></div>
-      {presentes.length > 2 && (
-        <div className="lg-chips" role="group" aria-label="Catégories">
-          {presentes.map((c) => <button key={c} className="lg-chip" aria-pressed={filtre === c} onClick={() => setFiltre(c)}>{c}</button>)}
+      {sections.length > 1 && (
+        <div className="lg-chips" role="group" aria-label="Sections">
+          {["Toutes", ...sections.map((x) => x.nom)].map((c) => <button key={c} className="lg-chip" aria-pressed={filtreEff === c} onClick={() => { setFiltre(c); setFiltreSous("Toutes"); }}>{c}</button>)}
+        </div>
+      )}
+      {sousDeFiltre.length > 0 && (
+        <div className="lg-chips" role="group" aria-label="Catégories de la section">
+          {["Toutes", ...sousDeFiltre].map((c) => <button key={c} className="lg-chip" aria-pressed={filtreSous === c} onClick={() => setFiltreSous(c)}>{c}</button>)}
         </div>
       )}
       {erreur && <div className="lg-bandeau" role="alert"><Ico nom="alerte" taille={18} /> {erreur}</div>}
@@ -145,7 +163,7 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
                 </button>
                 <div className="lg-plat-corps">
                   <h3 className="lg-plat-nom">{p.nom}</h3>
-                  <span className="lg-plat-cat">{p.categorie} · {p.stock} en stock</span>
+                  <span className="lg-plat-cat">{(() => { const { section, sous } = separerCategorie(p.categorie); return sous ? `${section} · ${sous}` : section; })()} · {p.stock} en stock</span>
                   <div className="lg-prix">{fcfa(p.prix)}<small>FCFA</small></div>
                   <div className="lg-ligne-inter" style={{ marginTop: 8 }}>
                     <span className="lg-legende">Disponible</span>
@@ -162,7 +180,7 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
         <FormulairePlat
           initial={feuille.id ? feuille : null}
           gerantId={gerant.id}
-          categories={categories}
+          sections={sections}
           actif={actif}
           onFermer={() => setFeuille(null)}
           onEnregistre={(data, edition) => { setMenu((m) => (edition ? m.map((x) => (x.id === data.id ? data : x)) : [...m, data])); setFeuille(null); }}
