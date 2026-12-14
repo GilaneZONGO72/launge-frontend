@@ -7,6 +7,32 @@ export const STATUTS = {
 };
 export const STATUT_SUIVANT = { en_cours: "acceptee", acceptee: "pret", pret: "servi" };
 
+// Sections du menu : la catégorie d'un plat s'écrit « Section / Catégorie » (la catégorie est facultative).
+// Exemple : « Nos spécialités / Poulet ». Une catégorie simple comme « Plats » reste une section seule.
+export function separerCategorie(c) {
+  const t = String(c || "").trim();
+  const m = t.match(/^(.*?)\s*\/\s*(.*)$/);
+  if (!m) return { section: t || "Plats", sous: "" };
+  return { section: m[1].trim() || "Plats", sous: m[2].trim() };
+}
+export function assemblerCategorie(section, sous) {
+  const s = String(section || "").replace(/\//g, " ").trim() || "Plats";
+  const c = String(sous || "").replace(/\//g, " ").trim();
+  return c ? `${s} / ${c}` : s;
+}
+export const estBoisson = (c) => separerCategorie(c).section.toLowerCase() === "boissons";
+export const libelleCategorie = (c) => { const { section, sous } = separerCategorie(c); return sous || section; };
+// Sections dans l'ordre où elles apparaissent, avec leurs catégories.
+export function structureMenu(menu) {
+  const m = new Map();
+  for (const p of menu || []) {
+    const { section, sous } = separerCategorie(p.categorie);
+    if (!m.has(section)) m.set(section, []);
+    if (sous && !m.get(section).includes(sous)) m.get(section).push(sous);
+  }
+  return [...m].map(([nom, sous]) => ({ nom, sous }));
+}
+
 // « Poulet rôti » et « poulet rôti  » comptent pour le même plat.
 export const cle = (nom) => String(nom || "").trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -35,7 +61,7 @@ export function resumer(stats, menu, maintenant = new Date()) {
       const nom = String(it.nom || "").trim();
       const t = top.get(kk) || { nom, qte: 0 };
       t.qte += qte; top.set(kk, t);
-      const cible = categorieDe.get(kk) === "Boissons" ? j.boissons : j.plats;
+      const cible = estBoisson(categorieDe.get(kk)) ? j.boissons : j.plats;
       const e = cible.get(kk) || { nom, qte: 0 };
       e.qte += qte; cible.set(kk, e);
     }
