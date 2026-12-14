@@ -3,6 +3,7 @@ import Icon from "../design/Icon";
 import AvisResto from "../promos/AvisResto";
 import useVitrine from "../promos/useVitrine";
 import Postuler from "../equipe/Postuler";
+import { separerCategorie, libelleCategorie, structureMenu } from "../restaurant/calculs";
 const fcfa = (n) => Number(n || 0).toLocaleString("fr-FR");
 
 function PhotoPlat({ plat }) {
@@ -45,7 +46,7 @@ function CartePlat({ plat, quantite, onModifier }) {
       </div>
       <div className="lg-plat-corps">
         <h3 className="lg-plat-nom">{plat.nom}</h3>
-        {plat.categorie && <span className="lg-plat-cat">{plat.categorie}</span>}
+        {plat.categorie && <span className="lg-plat-cat">{libelleCategorie(plat.categorie)}</span>}
         <div className="lg-prix">{fcfa(plat.prix)}<small>FCFA</small></div>
       </div>
     </article>
@@ -53,20 +54,35 @@ function CartePlat({ plat, quantite, onModifier }) {
 }
 
 export default function MenuClient({ menu, panier, modifier, totalPanier, restoInfo, numeroTable, onRetour, onCommander }) {
-  const [categorie, setCategorie] = useState("Tous");
+  const [section, setSection] = useState("Tous");
+  const [sousCat, setSousCat] = useState("Toutes");
   const [recherche, setRecherche] = useState("");
 
-  const categories = useMemo(() => {
-    const vues = [];
-    for (const p of menu) if (p.categorie && !vues.includes(p.categorie)) vues.push(p.categorie);
-    return ["Tous", ...vues];
-  }, [menu]);
+  const sections = useMemo(() => structureMenu(menu), [menu]);
+  const sectionEff = sections.some((x) => x.nom === section) ? section : sections.length === 1 ? sections[0].nom : "Tous";
+  const sousDeSection = (sections.find((x) => x.nom === sectionEff) || { sous: [] }).sous;
 
   const plats = useMemo(() => {
     const q = recherche.trim().toLowerCase();
-    return menu.filter((p) =>
-      (categorie === "Tous" || p.categorie === categorie) && (!q || (p.nom || "").toLowerCase().includes(q)));
-  }, [menu, categorie, recherche]);
+    return menu.filter((p) => {
+      const c = separerCategorie(p.categorie);
+      return (sectionEff === "Tous" || c.section === sectionEff) && (sousCat === "Toutes" || c.sous === sousCat)
+        && (!q || (p.nom || "").toLowerCase().includes(q));
+    });
+  }, [menu, sectionEff, sousCat, recherche]);
+
+  // Regroupe les plats par section puis par catégorie, dans l'ordre du menu.
+  const groupes = useMemo(() => {
+    const g = new Map();
+    for (const p of plats) {
+      const c = separerCategorie(p.categorie);
+      if (!g.has(c.section)) g.set(c.section, new Map());
+      const blocs = g.get(c.section);
+      if (!blocs.has(c.sous)) blocs.set(c.sous, []);
+      blocs.get(c.sous).push(p);
+    }
+    return [...g].map(([nom, blocs]) => ({ nom, blocs: [...blocs].map(([sous, liste]) => ({ sous, liste })) }));
+  }, [plats]);
 
   const nbArticles = Object.values(panier).reduce((a, n) => a + n, 0);
   const recrutement = restoInfo && restoInfo.recrutement;
@@ -97,10 +113,17 @@ export default function MenuClient({ menu, panier, modifier, totalPanier, restoI
             placeholder="Rechercher un plat ou une boisson" aria-label="Rechercher dans le menu" />
         </div>
 
-        {categories.length > 2 && (
-          <div className="lg-chips" role="group" aria-label="Catégories" style={{ marginTop: 14 }}>
-            {categories.map((c) => (
-              <button key={c} className="lg-chip" aria-pressed={categorie === c} onClick={() => setCategorie(c)}>{c}</button>
+        {sections.length > 1 && (
+          <div className="lg-chips" role="group" aria-label="Sections" style={{ marginTop: 14 }}>
+            {["Tous", ...sections.map((x) => x.nom)].map((c) => (
+              <button key={c} className="lg-chip" aria-pressed={sectionEff === c} onClick={() => { setSection(c); setSousCat("Toutes"); }}>{c}</button>
+            ))}
+          </div>
+        )}
+        {sousDeSection.length > 0 && (
+          <div className="lg-chips" role="group" aria-label="Catégories de la section" style={{ marginTop: 10 }}>
+            {["Toutes", ...sousDeSection].map((c) => (
+              <button key={c} className="lg-chip" aria-pressed={sousCat === c} onClick={() => setSousCat(c)}>{c}</button>
             ))}
           </div>
         )}
@@ -114,8 +137,20 @@ export default function MenuClient({ menu, panier, modifier, totalPanier, restoI
               <div>{menu.length === 0 ? "Le menu n'est pas encore disponible." : "Aucun résultat pour cette recherche."}</div>
             </div>
           ) : (
-            <div className="lg-grille">
-              {plats.map((p) => <CartePlat key={p.id} plat={p} quantite={panier[p.id] || 0} onModifier={modifier} />)}
+            <div>
+              {groupes.map((g) => (
+                <section key={g.nom} aria-label={g.nom}>
+                  {groupes.length > 1 && <h2 className="lg-titre lg-h3" style={{ margin: "22px 0 10px" }}>{g.nom}</h2>}
+                  {g.blocs.map((b) => (
+                    <div key={b.sous || "_"}>
+                      {b.sous && sousCat === "Toutes" && <h3 className="lg-legende" style={{ margin: "14px 0 8px", textTransform: "uppercase", letterSpacing: ".06em", fontWeight: 700 }}>{b.sous}</h3>}
+                      <div className="lg-grille">
+                        {b.liste.map((p) => <CartePlat key={p.id} plat={p} quantite={panier[p.id] || 0} onModifier={modifier} />)}
+                      </div>
+                    </div>
+                  ))}
+                </section>
+              ))}
             </div>
           )}
         </div>
