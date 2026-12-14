@@ -3,7 +3,7 @@ import Icon from "../design/Icon";
 import AvisResto from "../promos/AvisResto";
 import useVitrine from "../promos/useVitrine";
 import Postuler from "../equipe/Postuler";
-import { separerCategorie, libelleCategorie, structureMenu } from "../restaurant/calculs";
+import { separerCategorie, libelleCategorie, structureMenu, estBoisson } from "../restaurant/calculs";
 const fcfa = (n) => Number(n || 0).toLocaleString("fr-FR");
 
 function PhotoPlat({ plat }) {
@@ -15,10 +15,11 @@ function PhotoPlat({ plat }) {
 }
 
 function CartePlat({ plat, quantite, onModifier }) {
-  const epuise = plat.stock <= 0;
+  const boisson = estBoisson(plat.categorie);
+  const epuise = boisson && plat.stock <= 0;
   const indispo = plat.disponible === false;
   const bloque = epuise || indispo;
-  const bientotEpuise = !bloque && plat.seuil_alerte > 0 && plat.stock <= plat.seuil_alerte;
+  const bientotEpuise = boisson && !bloque && plat.seuil_alerte > 0 && plat.stock <= plat.seuil_alerte;
   return (
     <article className="lg-plat" data-indispo={bloque}>
       <div className="lg-plat-photo">
@@ -71,18 +72,17 @@ export default function MenuClient({ menu, panier, modifier, totalPanier, restoI
     });
   }, [menu, sectionEff, sousCat, recherche]);
 
-  // Regroupe les plats par section puis par catégorie, dans l'ordre du menu.
+  // Regroupe les plats par section puis par catégorie (spécialités d'abord, boissons en dernier).
   const groupes = useMemo(() => {
-    const g = new Map();
-    for (const p of plats) {
-      const c = separerCategorie(p.categorie);
-      if (!g.has(c.section)) g.set(c.section, new Map());
-      const blocs = g.get(c.section);
-      if (!blocs.has(c.sous)) blocs.set(c.sous, []);
-      blocs.get(c.sous).push(p);
+    const out = [];
+    for (const sec of sections) {
+      const dans = plats.filter((p) => separerCategorie(p.categorie).section === sec.nom);
+      if (!dans.length) continue;
+      const blocs = ["", ...sec.sous].map((sous) => ({ sous, liste: dans.filter((p) => separerCategorie(p.categorie).sous === sous) })).filter((x) => x.liste.length);
+      out.push({ nom: sec.nom, blocs });
     }
-    return [...g].map(([nom, blocs]) => ({ nom, blocs: [...blocs].map(([sous, liste]) => ({ sous, liste })) }));
-  }, [plats]);
+    return out;
+  }, [plats, sections]);
 
   const nbArticles = Object.values(panier).reduce((a, n) => a + n, 0);
   const recrutement = restoInfo && restoInfo.recrutement;
