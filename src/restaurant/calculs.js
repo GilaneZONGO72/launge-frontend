@@ -22,15 +22,25 @@ export function assemblerCategorie(section, sous) {
 }
 export const estBoisson = (c) => separerCategorie(c).section.toLowerCase() === "boissons";
 export const libelleCategorie = (c) => { const { section, sous } = separerCategorie(c); return sous || section; };
-// Sections dans l'ordre où elles apparaissent, avec leurs catégories.
-export function structureMenu(menu) {
+// Sections proposées d'office (chaque restaurant peut en ajouter d'autres).
+export const SECTIONS_TYPES = ["Nos spécialités", "Les plats de la semaine", "Boissons"];
+export const SOUS_SPECIALITES = ["Poulet", "Poisson", "Autre"];
+const rangSection = (n) => (n === "Nos spécialités" ? 0 : n === "Les plats de la semaine" ? 1 : String(n).toLowerCase() === "boissons" ? 3 : 2);
+const rangSous = (n) => (n === "Poulet" ? 0 : n === "Poisson" ? 1 : n === "Autre" ? 3 : 2);
+export const ordonnerSous = (liste) => [...new Set(liste)].map((n, i) => [n, i]).sort((x, y) => rangSous(x[0]) - rangSous(y[0]) || x[1] - y[1]).map((x) => x[0]);
+// Sections : Nos spécialités, Les plats de la semaine, les autres, puis Boissons en dernier.
+// Avec avecTypes, les sections proposées d'office sont toujours présentes (même sans plat).
+export function structureMenu(menu, avecTypes = false) {
   const m = new Map();
+  if (avecTypes) for (const n of SECTIONS_TYPES) m.set(n, []);
   for (const p of menu || []) {
     const { section, sous } = separerCategorie(p.categorie);
     if (!m.has(section)) m.set(section, []);
     if (sous && !m.get(section).includes(sous)) m.get(section).push(sous);
   }
-  return [...m].map(([nom, sous]) => ({ nom, sous }));
+  return [...m].map(([nom, sous], i) => ({ nom, sous: ordonnerSous(sous), i }))
+    .sort((x, y) => rangSection(x.nom) - rangSection(y.nom) || x.i - y.i)
+    .map(({ nom, sous }) => ({ nom, sous }));
 }
 
 // « Poulet rôti » et « poulet rôti  » comptent pour le même plat.
@@ -83,8 +93,9 @@ export function resumer(stats, menu, maintenant = new Date()) {
   };
 }
 
+// Le stock ne concerne que les boissons : la nourriture n'est pas comptée.
 export function alertesStock(menu) {
-  return (menu || []).filter((i) => i.disponible !== false && (typeof i.seuil_alerte === "number" ? i.stock <= i.seuil_alerte : i.stock <= 0));
+  return (menu || []).filter((i) => estBoisson(i.categorie) && i.disponible !== false && (typeof i.seuil_alerte === "number" ? i.stock <= i.seuil_alerte : i.stock <= 0));
 }
 
 export const fcfa = (n) => Number(n || 0).toLocaleString("fr-FR");
