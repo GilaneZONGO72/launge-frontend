@@ -110,7 +110,7 @@ export default function TableauCuisine({ commandes }) {
                     </div>
                     <ul className="lg-ticket-lignes">
                       {(c.items || []).map((it, i) => (
-                        <li key={i}><span className="lg-ticket-qte">{it.qte}×</span><span>{it.nom}</span></li>
+                        <li key={i}><span className="lg-ticket-qte">{it.qte}×</span><span>{it.nom}{it.accompagnement ? <strong> · {it.accompagnement}</strong> : null}</span></li>
                       ))}
                     </ul>
                     <button className={`lg-btn lg-pleine lg-ticket-action ${k.style}`} disabled={Boolean(occupes[c.id])} onClick={() => avancer(c, k)}>
