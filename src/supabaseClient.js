@@ -6,6 +6,7 @@
 // ============================================================
 const API = "https://launge-backend-production.up.railway.app";
 import { ouvrirFlux } from "./temps_reel";
+import { accompagnements } from "./client/accompagnements";
 const INTERVALLE_MS = 6000; // sondage de secours quand le flux en direct est coupé
 const INTERVALLE_LENT_MS = 30000; // sondage de contrôle quand le flux en direct fonctionne
 const TAILLE_MAX_PHOTO = 1280; // px, côté le plus long
@@ -33,7 +34,13 @@ if (typeof window !== "undefined" && !window.__launge_fetch) {
     const chemin = new URL(url).pathname;
     // Déconnexion : le jeton est oublié tout de suite (il part une dernière fois dans cet appel pour couper la session côté serveur).
     if (chemin === "/api/auth/deconnexion") { jeton = null; ecrireStocke(null); }
+    // Commande d'un client : on y ajoute l'accompagnement choisi pour chaque plat.
+    const estCommande = chemin === "/api/commandes" && String(options.method || "GET").toUpperCase() === "POST" && typeof options.body === "string";
+    if (estCommande) {
+      try { const corps = JSON.parse(options.body); corps.items = accompagnements.appliquer(corps.items); options = { ...options, body: JSON.stringify(corps) }; } catch { /* corps illisible : envoyé tel quel */ }
+    }
     const res = await fetchNatif(url, { ...options, headers });
+    if (estCommande && res.ok) accompagnements.vider();
     if (res.ok && /\/(connexion|connexion-cuisine|connexion-2fa|2fa\/activer)$/.test(chemin)) {
       try {
         const data = await res.clone().json();
