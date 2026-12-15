@@ -4,6 +4,7 @@ import "./client.css";
 import PromoPanier from "../promos/PromoPanier";
 import useVitrine from "../promos/useVitrine";
 import { useSessionClient } from "../compte/clientApi";
+import { accompagnements } from "./accompagnements";
 
 const fcfa = (n) => Number(n || 0).toLocaleString("fr-FR");
 const MODES = [
@@ -18,6 +19,7 @@ export default function Paiement({ menu, panier, totalPanier, restoId, onRetour,
   const [envoi, setEnvoi] = useState(false);
   const [promo, setPromo] = useState(null); // { code, remise } vérifié par le serveur
   const [telephone, setTelephone] = useState("");
+  const [, rafraichir] = useState(0);
   const vitrine = useVitrine(restoId);
   const fidelite = vitrine && vitrine.fidelite && vitrine.fidelite.actif ? vitrine.fidelite : null;
 
@@ -26,8 +28,18 @@ export default function Paiement({ menu, panier, totalPanier, restoId, onRetour,
     .map(([id, qte]) => ({ id, qte, plat: menu.find((p) => p.id === id) }))
     .filter((l) => l.plat);
 
+  // Les plats qui proposent des accompagnements : le client doit en choisir un pour chaque exemplaire.
+  const choisir = (id, i, v) => { accompagnements.definir(id, i, v); rafraichir((n) => n + 1); };
+  const manquants = lignes.reduce((n, { id, qte, plat }) => {
+    if (!plat.accompagnements || !plat.accompagnements.length) return n;
+    const c = accompagnements.lire(id);
+    let m = 0;
+    for (let i = 0; i < qte; i++) if (!c[i] || !plat.accompagnements.includes(c[i])) m += 1;
+    return n + m;
+  }, 0);
+
   const confirmer = async () => {
-    if (!mode || envoi) return; // empêche les doubles envois
+    if (!mode || envoi || manquants > 0) return; // empêche les doubles envois
     setEnvoi(true);
    try { await onPayer(mode, { code_promo: promo ? promo.code : undefined, telephone: fidelite && !session ? telephone : undefined }); } finally { setEnvoi(false); }
   };
@@ -43,10 +55,21 @@ export default function Paiement({ menu, panier, totalPanier, restoId, onRetour,
         <div className="lg-carte" style={{ marginTop: 12 }}>
           {lignes.length === 0 && <div className="lg-vide" style={{ padding: 16 }}>Votre panier est vide.</div>}
           {lignes.map(({ id, qte, plat }) => (
-            <div className="lg-ligne" key={id}>
-              <span className="lg-ligne-qte">{qte}×</span>
-              <span className="lg-ligne-nom">{plat.nom}</span>
-              <span className="lg-ligne-prix">{fcfa(plat.prix * qte)} FCFA</span>
+            <div key={id}>
+              <div className="lg-ligne">
+                <span className="lg-ligne-qte">{qte}×</span>
+                <span className="lg-ligne-nom">{plat.nom}</span>
+                <span className="lg-ligne-prix">{fcfa(plat.prix * qte)} FCFA</span>
+              </div>
+              {plat.accompagnements && plat.accompagnements.length > 0 && Array.from({ length: qte }, (_, i) => (
+                <label key={i} style={{ display: "block", margin: "2px 0 10px 38px" }}>
+                  <span className="lg-legende" style={{ display: "block", marginBottom: 4 }}>{qte > 1 ? `Accompagnement n° ${i + 1}` : "Accompagnement"}</span>
+                  <select className="lg-input" value={accompagnements.lire(id)[i] || ""} onChange={(e) => choisir(id, i, e.target.value)} aria-label={`Accompagnement de ${plat.nom}${qte > 1 ? ` n° ${i + 1}` : ""}`}>
+                    <option value="">Choisir…</option>
+                    {plat.accompagnements.map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                </label>
+              ))}
             </div>
           ))}
         </div>
@@ -91,8 +114,8 @@ export default function Paiement({ menu, panier, totalPanier, restoId, onRetour,
       </div>
 
       <div className="lg-pied">
-        <button className="lg-btn lg-btn-orange" disabled={!mode || envoi || lignes.length === 0} onClick={confirmer}>
-          {envoi ? "Envoi en cours…" : mode ? `Confirmer la commande · ${fcfa(totalPanier - (promo ? promo.remise : 0))} FCFA` : "Choisissez un mode de paiement"}
+        <button className="lg-btn lg-btn-orange" disabled={!mode || envoi || lignes.length === 0 || manquants > 0} onClick={confirmer}>
+          {envoi ? "Envoi en cours…" : manquants > 0 ? `Choisissez ${manquants > 1 ? "les accompagnements" : "l'accompagnement"} (${manquants} à choisir)` : mode ? `Confirmer la commande · ${fcfa(totalPanier - (promo ? promo.remise : 0))} FCFA` : "Choisissez un mode de paiement"}
         </button>
       </div>
     </div>
