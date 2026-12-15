@@ -6,9 +6,10 @@ import { fcfa, separerCategorie, assemblerCategorie, structureMenu, estBoisson, 
 import { prixClient } from "../finances/outils";
 
 const API = "https://launge-backend-production.up.railway.app";
-const VIDE = { nom: "", prix: "", section: "Nos spécialités", sous: "", stock: "", seuil_alerte: "", image_url: "", disponible: true };
+const VIDE = { nom: "", prix: "", section: "Nos spécialités", sous: "", stock: "", seuil_alerte: "", image_url: "", disponible: true, accompagnements: [] };
 // La nourriture n'est pas comptée : on lui donne un stock illimité (jamais « épuisé » à cause du stock).
 const STOCK_ILLIMITE = 1000000;
+const ACCOMPAGNEMENTS_SUGGERES = ["Riz", "Pomme", "Plantain frits", "Spaghetti", "Igname", "Couscous", "Miondo", "Pomme pilée", "Fufu"];
 
 async function appel(url, options) {
   const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
@@ -17,11 +18,12 @@ async function appel(url, options) {
   return data;
 }
 
-function FormulairePlat({ initial, defaut, gerantId, sections, actif, onFermer, onEnregistre, onRetire }) {
+function FormulairePlat({ initial, defaut, accompDefaut, gerantId, sections, actif, onFermer, onEnregistre, onRetire }) {
   const edition = Boolean(initial && initial.id);
   const noms = [...new Set([...SECTIONS_TYPES, ...sections.map((x) => x.nom)])];
   const depart = edition ? separerCategorie(initial.categorie) : { section: (defaut && defaut.section) || VIDE.section, sous: (defaut && defaut.sous) || "" };
-  const [b, setB] = useState({ ...VIDE, ...(initial || {}), ...depart });
+  const [b, setB] = useState({ ...VIDE, ...(initial || {}), ...depart, accompagnements: Array.isArray(initial && initial.accompagnements) ? initial.accompagnements : edition ? [] : accompDefaut || [] });
+  const [autreAcc, setAutreAcc] = useState("");
   const [autreSec, setAutreSec] = useState(!noms.includes(depart.section));
   const sousConnus = (nomSection) => {
     const x = sections.find((y) => y.nom === nomSection);
@@ -34,6 +36,13 @@ function FormulairePlat({ initial, defaut, gerantId, sections, actif, onFermer, 
   const [photo, setPhoto] = useState(false);
   const [erreur, setErreur] = useState("");
   const maj = (k, v) => setB((x) => ({ ...x, [k]: v }));
+  const basculerAcc = (a) => setB((x) => ({ ...x, accompagnements: x.accompagnements.includes(a) ? x.accompagnements.filter((y) => y !== a) : [...x.accompagnements, a] }));
+  const ajouterAcc = () => {
+    const a = autreAcc.trim().slice(0, 40);
+    if (!a) return;
+    setB((x) => ({ ...x, accompagnements: x.accompagnements.includes(a) || x.accompagnements.length >= 12 ? x.accompagnements : [...x.accompagnements, a] }));
+    setAutreAcc("");
+  };
 
   const choisirPhoto = async (e) => {
     const fichier = e.target.files && e.target.files[0];
@@ -56,6 +65,7 @@ function FormulairePlat({ initial, defaut, gerantId, sections, actif, onFermer, 
       nom: b.nom.trim(), prix: Number(b.prix), categorie,
       ...(edition ? {} : { stock: boisson ? (b.stock === "" ? 0 : Number(b.stock)) : STOCK_ILLIMITE }),
       seuil_alerte: boisson ? (b.seuil_alerte === "" ? 0 : Number(b.seuil_alerte)) : 0,
+      accompagnements: boisson ? [] : b.accompagnements,
       image_url: b.image_url || null, disponible: b.disponible !== false,
     };
     try {
@@ -106,6 +116,21 @@ function FormulairePlat({ initial, defaut, gerantId, sections, actif, onFermer, 
           </select>
           {autreSous && <input className="lg-input" style={{ marginTop: 8 }} value={b.sous} onChange={(e) => maj("sous", e.target.value.replace(/\//g, ""))} placeholder="Nom de la catégorie, ex : Porc" autoFocus />}
         </Champ>
+        {!boisson && (
+          <div className="lg-champ">
+            <span className="lg-champ-label">Accompagnements au choix (facultatif)</span>
+            <div className="lg-chips" role="group" aria-label="Accompagnements proposés">
+              {[...new Set([...ACCOMPAGNEMENTS_SUGGERES, ...b.accompagnements])].map((a) => (
+                <button key={a} type="button" className="lg-chip" aria-pressed={b.accompagnements.includes(a)} onClick={() => basculerAcc(a)}>{a}</button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <input className="lg-input" value={autreAcc} onChange={(e) => setAutreAcc(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ajouterAcc(); } }} placeholder="Autre accompagnement" aria-label="Ajouter un autre accompagnement" />
+              <button type="button" className="lg-btn lg-clair" onClick={ajouterAcc}>Ajouter</button>
+            </div>
+            <span className="lg-champ-aide">Le client en choisit un pour chaque plat commandé. Laissez tout décoché s'il n'y a rien à choisir.</span>
+          </div>
+        )}
         {boisson && (
           <div className="lg-form-duo">
             {!edition && <Champ label="Stock de départ"><input className="lg-input" type="number" inputMode="numeric" min="0" value={b.stock} onChange={(e) => maj("stock", e.target.value)} placeholder="20" /></Champ>}
@@ -211,6 +236,7 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
                 <div className="lg-plat-corps">
                   <h3 className="lg-plat-nom">{p.nom}</h3>
                   <span className="lg-plat-cat">{(() => { const { section, sous } = separerCategorie(p.categorie); return sous ? `${section} · ${sous}` : section; })()}{boisson ? ` · ${p.stock} en stock` : ""}</span>
+                  {Array.isArray(p.accompagnements) && p.accompagnements.length > 0 && <span className="lg-legende">Avec : {p.accompagnements.join(", ")}</span>}
                   <div className="lg-prix">{fcfa(p.prix)}<small>FCFA</small></div>
                   <div className="lg-ligne-inter" style={{ marginTop: 8 }}>
                     <span className="lg-legende">Disponible</span>
@@ -226,6 +252,7 @@ export default function MenuGestion({ gerant, menu, setMenu }) {
       {feuille && (
         <FormulairePlat
           initial={feuille.id ? feuille : null}
+          accompDefaut={[...menu].reverse().map((p) => p.accompagnements).find((a) => Array.isArray(a) && a.length > 0) || []}
           defaut={{ section: filtreEff !== "Toutes" ? filtreEff : undefined, sous: filtreEff !== "Toutes" && filtreSous !== "Toutes" ? filtreSous : "" }}
           gerantId={gerant.id}
           sections={sections}
