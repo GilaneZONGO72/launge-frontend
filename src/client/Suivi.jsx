@@ -132,7 +132,7 @@ export default function Suivi({ reference, onAccueil, intervalleMs = 5000 }) {
                 {data.items.map((it, i) => (
                   <div className="lg-ligne" key={i}>
                     <span className="lg-ligne-qte">{it.qte}×</span>
-                    <span className="lg-ligne-nom">{it.nom}</span>
+                    <span className="lg-ligne-nom">{it.nom}{it.accompagnement ? ` · ${it.accompagnement}` : ""}</span>
                     <span className="lg-ligne-prix">{fcfa(it.prix * it.qte)} FCFA</span>
                   </div>
                 ))}
