@@ -29,7 +29,7 @@ export function Commandes({ commandes }) {
               <span className={`lg-badge ${st.classe}`} style={st.classe ? undefined : { background: "var(--lg-ivoire)", color: "var(--lg-texte-2)" }}>{st.label}</span>
               <span className="lg-legende" style={{ marginLeft: "auto" }}>{estAujourdhui(c.created_at) ? heure(c.created_at) : `${jourCourt(c.created_at)} · ${heure(c.created_at)}`}</span>
             </div>
-            {(c.items || []).map((it, i) => <div className="lg-ligne" key={i}><span className="lg-ligne-qte">{it.qte}×</span><span className="lg-ligne-nom">{it.nom}</span></div>)}
+            {(c.items || []).map((it, i) => <div className="lg-ligne" key={i}><span className="lg-ligne-qte">{it.qte}×</span><span className="lg-ligne-nom">{it.nom}{it.accompagnement ? ` · ${it.accompagnement}` : ""}</span></div>)}
             <div className="lg-cmd-pied"><span className="lg-legende">{c.mode_paiement || "—"}</span><strong>{fcfa(c.total)} FCFA</strong></div>
           </article>
         );
